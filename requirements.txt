@@ -2,6 +2,7 @@ fastapi
 uvicorn[standard]
 oracledb
 python-dotenv
+anthropic
 groq
 google-generativeai
 httpx

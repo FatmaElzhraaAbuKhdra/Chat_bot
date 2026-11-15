@@ -1,6 +1,6 @@
 """
 llm_client.py — JustClick AI Chatbot
-يدعم Gemini و Groq — يختار الـ provider من LLM_PROVIDER في .env
+يدعم Claude (Anthropic) و Groq و Gemini — يختار الـ provider من LLM_PROVIDER في .env
 """
 import os
 import re
@@ -11,6 +11,7 @@ log = logging.getLogger("llm")
 
 MAX_PROMPT_CHARS = 28000
 _provider = None
+_claude_client = None
 
 # ── Token usage tracking ───────────────────────────────────────────
 _usage = {
@@ -54,10 +55,58 @@ def _get_provider() -> str:
 def set_provider(name: str):
     global _provider
     name = name.lower()
-    if name not in ("groq", "gemini"):
+    if name not in ("groq", "gemini", "claude"):
         raise ValueError(f"Unknown provider: {name}")
     _provider = name
     log.info(f"[LLM] provider switched to {name}")
+
+
+# ── Anthropic Claude ───────────────────────────────────────────────
+
+def _get_claude_client():
+    global _claude_client
+    if _claude_client is None:
+        import anthropic
+        _claude_client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
+        log.info(f"[LLM] Anthropic client init, model={_get_claude_model()}")
+    return _claude_client
+
+
+def _get_claude_model() -> str:
+    return os.getenv("CLAUDE_MODEL", "claude-opus-5-5")
+
+
+def _call_claude(messages: list, temperature: float, max_tokens: int,
+                 user_id: str = "") -> str:
+    # Separate system prompt from conversation messages (Anthropic API separates them)
+    system_parts: list[str] = []
+    conv_messages: list[dict] = []
+    for msg in messages:
+        if msg["role"] == "system":
+            system_parts.append(msg["content"])
+        else:
+            conv_messages.append({"role": msg["role"], "content": msg["content"]})
+
+    # temperature removed from Anthropic API on 2026-10-21.
+    # Map to effort: temperature=0 (SQL, deterministic) → low; temperature>0 (prose) → medium.
+    effort = "low" if temperature == 0 else "medium"
+
+    kwargs: dict = {
+        "model": _get_claude_model(),
+        "max_tokens": max_tokens,
+        "output_config": {"effort": effort},
+        "messages": conv_messages,
+    }
+    if system_parts:
+        kwargs["system"] = "\n".join(system_parts)
+
+    resp = _get_claude_client().messages.create(**kwargs)
+    if resp.usage:
+        _track_usage(resp.usage.input_tokens, resp.usage.output_tokens, user_id)
+    for block in resp.content:
+        if block.type == "text":
+            return block.text.strip()
+    return ""
 
 
 # ── Gemini ──────────────────────────────────────────────────────────
@@ -195,18 +244,26 @@ def _call_groq(messages: list, temperature: float, max_tokens: int,
 def _call_llm(messages: list, temperature: float, max_tokens: int,
               user_id: str = "") -> str:
     p = _get_provider()
-    providers = ["groq", "gemini"] if p == "groq" else ["gemini", "groq"]
+    if p == "groq":
+        providers = ["groq", "gemini"]
+    elif p == "gemini":
+        providers = ["gemini", "groq"]
+    else:  # claude
+        providers = ["claude", "groq", "gemini"]
     last_err: Exception | None = None
     for prov in providers:
         try:
+            if prov == "claude":
+                return _call_claude(messages, temperature, max_tokens, user_id)
             if prov == "gemini":
                 return _call_gemini(messages, temperature, max_tokens, user_id)
             if prov == "groq":
                 return _call_groq(messages, temperature, max_tokens, user_id)
         except Exception as e:
             err = str(e).lower()
-            if "429" in str(e) or "rate_limit" in err or "resourceexhausted" in err:
-                log.warning(f"[LLM] {prov} rate-limited, trying fallback...")
+            if ("429" in str(e) or "rate_limit" in err
+                    or "resourceexhausted" in err or "overloaded" in err):
+                log.warning(f"[LLM] {prov} rate-limited/overloaded, trying fallback...")
                 last_err = e
                 continue
             raise
