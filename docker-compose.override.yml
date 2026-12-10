@@ -1,0 +1,48 @@
+##############################################################################
+# docker-compose.override.yml — WhatsApp Gateway add-on
+#
+# Extends the main docker-compose.yml without modifying it.
+# Docker Compose merges this automatically when you run `docker compose up`.
+#
+# Required .env additions:
+#   WA_SECRET=<random-string>          # shared secret for /api/tts calls
+#   WA_SERVICE_JWT=<token>             # from: docker compose exec app python3 scripts/gen_wa_token.py
+#   TTS_ENABLED=true                   # set false to send text-only replies
+#   TTS_VOICE=ar                       # ar | ar-f | en
+##############################################################################
+
+services:
+
+  # ── FastAPI: expose TTS port and allow service auth header ─────────────────
+  app:
+    environment:
+      WA_SECRET: "${WA_SECRET}"
+
+  # ── WhatsApp Gateway (Node.js / Baileys) ───────────────────────────────────
+  whatsapp:
+    build:
+      context: ./whatsapp_service
+      dockerfile: Dockerfile
+    container_name: chatbot-whatsapp-1
+    restart: unless-stopped
+    environment:
+      FASTAPI_URL:    "http://app:8000"
+      WA_SERVICE_JWT: "${WA_SERVICE_JWT}"
+      WA_SECRET:      "${WA_SECRET}"
+      TTS_ENABLED:    "${TTS_ENABLED:-false}"
+      TTS_VOICE:      "${TTS_VOICE:-ar}"
+      COMPANY_CODE:   "${COMPANY_CODE:-1}"
+      FISCAL_YEAR:    "${FISCAL_YEAR:-2024}"
+      QR_PORT:        "3001"
+    ports:
+      - "127.0.0.1:3001:3001"   # QR viewer — only on localhost (SSH tunnel to access)
+    volumes:
+      - wa_session:/app/wa_session
+    depends_on:
+      - app
+    networks:
+      - default
+
+volumes:
+  wa_session:
+    driver: local

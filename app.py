@@ -17,6 +17,7 @@ from routers import chat, widget, upload, learning as learning_router, proactive
 from routers import actions as actions_router, exports as exports_router
 from routers import stream as stream_router
 from routers import eval as eval_router
+from routers import tts as tts_router
 from schema_loader import init_schema_context
 from cache import get_all_stats as get_cache_stats, invalidate_all as invalidate_cache, cleanup_all_expired
 
@@ -208,7 +209,7 @@ app.add_middleware(
     allow_origins=_cors_final,
     allow_origin_regex=r"null|file://.*|http://127\.0\.0\.1:\d+|http://localhost:\d+",
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["X-API-Key", "X-Learning-Key", "Content-Type", "Authorization"],
+    allow_headers=["X-API-Key", "X-Learning-Key", "Content-Type", "Authorization", "X-Service-Secret"],
 )
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -315,6 +316,7 @@ app.include_router(proactive_router.router)
 app.include_router(actions_router.router)
 app.include_router(exports_router.router)
 app.include_router(eval_router.router)
+app.include_router(tts_router.router)
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
